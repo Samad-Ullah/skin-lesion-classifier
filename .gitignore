@@ -11,6 +11,7 @@ __pycache__/
 /models/
 /mlruns/
 /outputs/
+/mlflow.db
 
 # Notebooks / editors
 .ipynb_checkpoints/

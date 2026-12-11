@@ -7,6 +7,7 @@ import argparse
 import time
 from pathlib import Path
 
+import mlflow
 import pandas as pd
 import torch
 from torch import nn
@@ -26,7 +27,9 @@ def main(
     splits_path: str = "data/splits.csv",
     img_dir: str = "data/raw/images",
     out_path: str = "models/resnet18_best.pt",
+    run_name: str = "resnet18",
 ) -> None:
+    params = {"epochs": epochs, "lr": lr, "batch_size": batch_size, "seed": seed}
     torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -42,27 +45,47 @@ def main(
     out.parent.mkdir(parents=True, exist_ok=True)
     best_loss = float("inf")
 
-    for epoch in range(1, epochs + 1):
-        start = time.time()
-        train_loss = train_one_epoch(model, loaders["train"], loss_fn, optimizer, device)
-        val = evaluate(model, loaders["val"], loss_fn, device)
+    mlflow.set_tracking_uri("sqlite:///mlflow.db")
+    mlflow.set_experiment("skin-lesion")
+    with mlflow.start_run(run_name=run_name):
+        mlflow.log_params(params)
 
-        saved = ""
-        if val["loss"] < best_loss:
-            best_loss = val["loss"]
-            torch.save(model.state_dict(), out)
-            saved = "  <- saved"
+        for epoch in range(1, epochs + 1):
+            start = time.time()
+            train_loss = train_one_epoch(model, loaders["train"], loss_fn, optimizer, device)
+            val = evaluate(model, loaders["val"], loss_fn, device)
+            seconds = time.time() - start
 
-        print(
-            f"epoch {epoch:2d} | train loss {train_loss:.3f} | val loss {val['loss']:.3f} | "
-            f"bal acc {val['balanced_accuracy']:.3f} | mel recall {val['mel_recall']:.3f} | "
-            f"{time.time() - start:.0f}s{saved}"
-        )
+            mlflow.log_metrics(
+                {
+                    "train_loss": train_loss,
+                    "epoch_seconds": seconds,
+                    **{f"val_{name}": value for name, value in val.items()},
+                },
+                step=epoch,
+            )
+
+            saved = ""
+            if val["loss"] < best_loss:
+                best_loss = val["loss"]
+                best = {"best_epoch": epoch, **{f"best_{name}": v for name, v in val.items()}}
+                torch.save(model.state_dict(), out)
+                saved = "  <- saved"
+
+            print(
+                f"epoch {epoch:2d} | train loss {train_loss:.3f} | val loss {val['loss']:.3f} | "
+                f"bal acc {val['balanced_accuracy']:.3f} | mel recall {val['mel_recall']:.3f} | "
+                f"{seconds:.0f}s{saved}"
+            )
+
+        mlflow.log_metrics(best)
+        mlflow.log_artifact(str(out))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--run-name", default="resnet18")
     args = parser.parse_args()
-    main(epochs=args.epochs, lr=args.lr)
+    main(epochs=args.epochs, lr=args.lr, run_name=args.run_name)

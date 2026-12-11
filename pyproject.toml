@@ -13,6 +13,7 @@ dependencies = [
     "pillow>=10.4",
     "matplotlib>=3.9",
     "dvc>=3.67.1",
+    "mlflow>=3.18.1",
 ]
 
 [dependency-groups]
