@@ -28,13 +28,20 @@ def main(
     img_dir: str = "data/raw/images",
     out_path: str = "models/resnet18_best.pt",
     run_name: str = "resnet18",
+    colour_cast: float = 0.0,
 ) -> None:
-    params = {"epochs": epochs, "lr": lr, "batch_size": batch_size, "seed": seed}
+    params = {
+        "epochs": epochs,
+        "lr": lr,
+        "batch_size": batch_size,
+        "seed": seed,
+        "colour_cast": colour_cast,
+    }
     torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     splits = pd.read_csv(splits_path)
-    loaders = make_loaders(splits, img_dir, batch_size=batch_size)
+    loaders = make_loaders(splits, img_dir, batch_size=batch_size, colour_cast=colour_cast)
     train_labels = splits.loc[splits["split"] == "train", "dx"].map(code_to_index).tolist()
 
     model = build_resnet18().to(device)
@@ -87,5 +94,13 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--run-name", default="resnet18")
+    parser.add_argument("--colour-cast", type=float, default=0.0)
+    parser.add_argument("--out", default="models/resnet18_best.pt")
     args = parser.parse_args()
-    main(epochs=args.epochs, lr=args.lr, run_name=args.run_name)
+    main(
+        epochs=args.epochs,
+        lr=args.lr,
+        out_path=args.out,
+        run_name=args.run_name,
+        colour_cast=args.colour_cast,
+    )
