@@ -9,7 +9,7 @@ verified download, leakage-free split, baselines, transfer learning, tests and c
 > Educational project. Not a medical device and not for clinical use.
 
 **Contents:** [Results](#results) · [The problem](#the-problem) · [Data](#data) ·
-[Design decisions](#design-decisions) · [Pipeline](#pipeline) · [Training run](#training-run) ·
+[Design decisions](#design-decisions) · [Pipeline](#pipeline) · [Training run](#training-run) · [Colour shortcut](#the-colour-shortcut) ·
 [Limits](#limits) · [Tools](#tools) · [How to run](#how-to-run) · [Roadmap](#roadmap)
 
 ## Results
@@ -197,6 +197,10 @@ src/skinlesion/
   features.py          colour histogram for the logistic regression
   engine.py            one epoch of training, and evaluation
   train.py             training script with MLflow tracking
+  gradcam.py           heatmap for one image and one class
+  explain.py           Grad-CAM picture grids for groups of images
+  subgroups.py         scores per image source and age group
+  color_shortcut.py    recolours images and predicts again
   data/
     download.py        download and checksum
     split.py           split grouped by lesion
@@ -241,6 +245,61 @@ Run 2 behaved the same way: its best epoch was 8, and its validation loss rose t
 
 The runs took 48 and 30 minutes on a laptop with a 4 GB Quadro P1000.
 
+## The colour shortcut
+
+![The same melanoma photo with its original colours, predicted as melanoma, and with changed colours, predicted as a harmless mole](docs/colour_shortcut.png)
+
+The overall scores hide a problem: **the model partly relies on the colour of the photo, not only on the
+lesion.** It was found in three steps, all on validation images.
+
+### 1. Grad-CAM: the model looks at the lesion
+
+In the heatmaps that were inspected, the highlighted area is mostly on the lesion, not on the background or on
+hair. This is also true for melanomas that both runs missed. Grad-CAM cannot show a colour problem, though,
+because the colour covers the lesion as well.
+
+### 2. Scores per source: one camera system is far too easy
+
+| Image source | Nevi | Nevi recognised (run 1 / run 2) |
+|---|---|---|
+| `vidir_molemax` | 521 | **99% / 99%** |
+| `rosendahl` | 124 | 53% / 55% |
+| `vidir_modern` | 252 | 60% / 59% |
+| `vienna_dias` | 61 | 59% / 59% |
+
+Without the MoleMax images, the share of recognised nevi falls from 80% to 58%, and balanced accuracy from 0.78
+to 0.74. Two explanations are possible: MoleMax nevi are easier (they were monitored, not biopsied), or the model
+recognises the pink tint of MoleMax photos.
+
+### 3. Recolouring: colour alone changes the answer
+
+To separate the two, the photos were recoloured so that their average colour matches another source. The lesion
+itself stays the same. The table shows how often the model answers "nevus" (run 1 / run 2):
+
+| Images | Original | `vidir_modern` colours | MoleMax colours |
+|---|---|---|---|
+| **Melanomas**, other sources | 16% / 10% | 14% / 8% | **49% / 43%** |
+| Nevi, other sources | 58% / 58% | 54% / 53% | 86% / 86% |
+| Nevi, MoleMax | 99% / 99% | 84% / 80% | 99% / 99% |
+
+- **Colour is a shortcut.** With MoleMax colours, melanomas are called nevi three to four times as often.
+- **MoleMax nevi also seem easier.** With `vidir_modern` colours, 80 to 84% are still recognised, compared with
+  53 to 54% of the other nevi.
+
+The recolouring scales the red, green and blue channels, so it only imitates another camera. The `vidir_modern`
+column is a check that recolouring by itself does not confuse the model, but it is a smaller colour change.
+
+### Age
+
+Melanomas of patients under 50 are called nevus more often (36% / 26%) than at ages 50 to 69 (12% / 4%) or from 70
+(9% / 6%). This rests on only 19 lesions under 50, so it is a hint and not a conclusion.
+
+### Trying to fix it
+
+`train.py --colour-cast 0.25` gives every training photo a random tint, so that colour becomes a less reliable
+clue. This experiment is in progress. It counts as a success if melanomas with MoleMax colours are called nevus
+clearly less often than 49% / 43%, while balanced accuracy stays near 0.78.
+
 ## Limits
 
 - **Missed melanomas:** of 159 melanoma images, run 1 misses 49 and run 2 misses 67. Of these, 27 and 16 are
@@ -249,7 +308,8 @@ The runs took 48 and 30 minutes on a laptop with a 4 GB Quadro P1000.
 - **Unstable melanoma recall:** 0.69 and 0.58 in two identical runs. Two runs are still too few for a reliable
   average.
 - **Very small classes:** dermatofibroma has 10 lesions in validation. Its recall is a rough indication only.
-- **Possible shortcuts:** the model may use the image source or the age of the skin. This has not been measured.
+- **Colour shortcut:** a different camera tint can turn a melanoma prediction into nevus, see
+  [above](#the-colour-shortcut).
 - **One dataset:** all images come from HAM10000. Nothing here shows how the model would do with other cameras,
   clinics or groups of patients.
 
@@ -292,15 +352,20 @@ The best model is saved to `models/resnet18_best.pt`. To compare runs in the bro
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db    # then open http://localhost:5000
 ```
 
-`train.py` also accepts `--lr`. The seed is fixed, but GPU training still varies slightly between runs.
+The analysis scripts `skinlesion.explain`, `skinlesion.subgroups` and `skinlesion.color_shortcut` compare two
+trained models. Set their paths in `RUN_1` and `RUN_2` at the top of `explain.py`.
+
+`train.py` also accepts `--lr`, `--colour-cast` and `--out`. The seed is fixed, but GPU training still varies slightly between runs.
 
 ## Roadmap
 
 - [x] Leakage-free split, data exploration, baselines, tests and CI
 - [x] ResNet-18 with transfer learning
 - [x] Experiment tracking with MLflow
-- [ ] Grad-CAM, to see which part of the image drives a prediction
-- [ ] Scores per image source and age group, to measure possible shortcuts
+- [x] Grad-CAM, to see which part of the image drives a prediction
+- [x] Scores per image source and age group
+- [x] Colour shortcut measured by recolouring images
+- [ ] Training with random colour tints, to reduce the shortcut
 - [ ] Final score on the test set
 
 Possible extensions: ResNet-18 with a frozen backbone and without pretraining, hyperparameter tuning, ONNX
@@ -310,4 +375,6 @@ export, an API with Docker, deployment and monitoring.
 
 Tschandl, P., Rosendahl, C. and Kittler, H. "The HAM10000 dataset, a large collection of multi-source
 dermatoscopic images of common pigmented skin lesions". *Scientific Data* 5, 180161 (2018).
-[Dataset on Harvard Dataverse](https://doi.org/10.7910/DVN/DBW86T). See that page for the dataset's terms of use.
+[Dataset on Harvard Dataverse](https://doi.org/10.7910/DVN/DBW86T). The dataset is licensed under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The picture in `docs/` is a cropped and recoloured
+image from it (ISIC_0029538).
