@@ -3,18 +3,49 @@
 [![CI](https://github.com/Samad-Ullah/skin-lesion-classifier/actions/workflows/ci.yml/badge.svg)](https://github.com/Samad-Ullah/skin-lesion-classifier/actions/workflows/ci.yml)
 
 Classifies dermoscopic images of skin lesions into 7 diagnoses (HAM10000 dataset) with a
-fine-tuned ResNet-18. The project covers the full path from raw data to a tracked training run:
-verified download, leakage-free split, baselines, transfer learning, tests and continuous integration.
+fine-tuned ResNet-18. The project covers the full path from raw data to a final test score: verified download,
+leakage-free split, baselines, transfer learning, experiment tracking, tests and continuous integration. Along the
+way it found, measured and reduced a shortcut: the model had learned to use the colour of the camera.
 
 > Educational project. Not a medical device and not for clinical use.
 
 **Contents:** [Results](#results) · [The problem](#the-problem) · [Data](#data) ·
 [Design decisions](#design-decisions) · [Pipeline](#pipeline) · [Training run](#training-run) · [Colour shortcut](#the-colour-shortcut) ·
-[Limits](#limits) · [Tools](#tools) · [How to run](#how-to-run) · [Roadmap](#roadmap)
+[Limits](#limits) · [Tools](#tools) · [How to run](#how-to-run) · [Roadmap](#roadmap) · [Licence](#licence)
 
 ## Results
 
-Scores on the **validation** set (1,431 images of 1,067 lesions). The test set has not been used yet.
+### Final scores on the test set
+
+The test set (1,431 images of 1,067 lesions) played no part in any choice. It was opened once, after all models
+were trained, with four rules fixed beforehand: score all four models, report both versions, keep the colour-cast
+version as the main model, and change nothing afterwards.
+
+| Model | Balanced accuracy | Macro-F1 | Melanoma recall | Melanoma precision | Accuracy |
+|---|---|---|---|---|---|
+| **ResNet-18 with colour cast (main), run 1** | **0.704** | 0.594 | 0.560 | 0.484 | 0.742 |
+| **ResNet-18 with colour cast (main), run 2** | **0.667** | 0.591 | 0.579 | 0.357 | 0.725 |
+| ResNet-18 without colour cast, run 1 | 0.705 | 0.651 | 0.660 | 0.365 | 0.758 |
+| ResNet-18 without colour cast, run 2 | 0.702 | 0.622 | 0.597 | 0.448 | 0.765 |
+
+A model that ignores the image scores 0.143 balanced accuracy. The colour cast is a random tint added to the
+training images, see [The colour shortcut](#the-colour-shortcut).
+
+- **About 0.70 balanced accuracy** on images never used for any decision.
+- **Removing the shortcut cost little.** Run 1 of each version scores the same (0.704 and 0.705). The average
+  drops from 0.70 to 0.69, mostly because of colour-cast run 2.
+- **Melanomas are still missed often.** The main models find 56 to 58% of them, against 60 to 66% without
+  the colour cast.
+- **The test scores are about 0.08 below validation.** Part of the gap is expected, because the best epoch was
+  chosen on validation. The rest comes mainly from the smallest classes: dermatofibroma recall is 0.41 to 0.59 on
+  its 17 test images, against 0.75 to 0.81 on validation. The large classes score about the same on both.
+
+Scores and predictions for every image are in [reports/](reports/).
+
+### Validation: baselines and model development
+
+All choices were made on the **validation** set (1,431 images of 1,067 lesions). The baselines were only scored
+there.
 
 | Model | Balanced accuracy | Macro-F1 | Melanoma recall | Accuracy |
 |---|---|---|---|---|
@@ -38,6 +69,8 @@ so the two runs show how much the scores move by chance:
 |---|---|---|---|---|---|---|
 | 1 | 7 | 0.603 | 0.776 | 0.714 | 0.692 | 0.39 |
 | 2 | 8 | 0.608 | 0.782 | 0.667 | 0.579 | 0.46 |
+| 1, colour cast | 4 | 0.629 | 0.767 | 0.621 | 0.566 | 0.44 |
+| 2, colour cast | 6 | 0.618 | 0.736 | 0.602 | 0.560 | 0.34 |
 
 Balanced accuracy is almost the same, but **melanoma recall differs by 11 points**. Run 1 finds more melanomas
 and raises more false alarms; run 2 does the opposite. A single run would have hidden this.
@@ -161,6 +194,7 @@ predict a rare class. The weights are computed from the training split only.
 | Crop | Random area, 40 to 75% of the image, resized to 224x224 | Short side to 256, centre crop of 224x224 | Sources differ in zoom, so zoom should not be a clue |
 | Flip | Horizontal and vertical, 50% each | None | A lesion has no natural "up" |
 | Colour | Brightness, contrast and saturation ±20%, hue ±0.02 | None | Sources differ in colour. Hue changes stay small because colour is also diagnostic |
+| Tint (main models) | Red, green and blue each multiplied by a random factor from 0.75 to 1.25 | None | Makes camera colour a useless clue, see [The colour shortcut](#the-colour-shortcut) |
 | Normalise | ImageNet mean and standard deviation | Same | The pretrained weights expect it |
 
 The crop stays nearly square (ratio 0.9 to 1.1), because stretching would change the lesion's shape.
@@ -171,10 +205,11 @@ Validation has no randomness, so a change in score comes from the model and not 
 Some classes have only 10 to 14 lesions in validation, so recall jumps when a few images change. The loss also
 reflects how confident the model is and moves more smoothly. The epoch with the lowest validation loss is saved.
 
-### The test set stays closed
+### The test set was opened once
 
-Every choice made by looking at validation makes that score a little too optimistic. The test set is kept for
-one final measurement. `make_loaders` returns no test loader, so it cannot be used by accident.
+Every choice made by looking at validation makes that score a little too optimistic. The test set was kept for
+one final measurement: `make_loaders` returns no test loader, so it could not be used by accident during
+development. `final_score.py --split test` was then run once.
 
 ## Pipeline
 
@@ -201,6 +236,7 @@ src/skinlesion/
   explain.py           Grad-CAM picture grids for groups of images
   subgroups.py         scores per image source and age group
   color_shortcut.py    recolours images and predicts again
+  final_score.py       scores the four final models on validation or test
   data/
     download.py        download and checksum
     split.py           split grouped by lesion
@@ -214,6 +250,8 @@ src/skinlesion/
     loss.py            class weights
 tests/                 pytest tests
 notebooks/             data exploration
+reports/               final scores and predictions for every image
+docs/                  picture used in this README
 data/                  splits.csv; the images are tracked with DVC, not Git
 ```
 
@@ -294,22 +332,40 @@ column is a check that recolouring by itself does not confuse the model, but it 
 Melanomas of patients under 50 are called nevus more often (36% / 26%) than at ages 50 to 69 (12% / 4%) or from 70
 (9% / 6%). This rests on only 19 lesions under 50, so it is a hint and not a conclusion.
 
-### Trying to fix it
+### The fix: a random tint during training
 
-`train.py --colour-cast 0.25` gives every training photo a random tint, so that colour becomes a less reliable
-clue. This experiment is in progress. It counts as a success if melanomas with MoleMax colours are called nevus
-clearly less often than 49% / 43%, while balanced accuracy stays near 0.78.
+`train.py --colour-cast 0.25` multiplies the red, green and blue channels of every training photo by separate
+random factors between 0.75 and 1.25, so that colour becomes a useless clue. Two conditions were set before
+training: melanomas with MoleMax colours must be called nevus clearly less often than 49% / 43%, and balanced
+accuracy should stay near 0.78.
+
+| Melanomas from other sources called nevus (run 1 / run 2) | Original colours | MoleMax colours |
+|---|---|---|
+| Before the fix | 16% / 10% | **49% / 43%** |
+| After the fix | 16% / 10% | **18% / 13%** |
+
+- **The shortcut is nearly gone:** the colour of the photo now changes the answer very little.
+- **It cost some accuracy on validation:** balanced accuracy fell to 0.767 and 0.736, so the second condition
+  was not fully met. More melanomas are now called benign keratosis, which looks similar.
+- **On the test set the cost is smaller:** 0.704 and 0.667, against 0.705 and 0.702 without the fix.
+- **What this does not show:** the tint in the test resembles the tint used in training. It shows that the model
+  no longer depends on this colour difference, not that it would work with any camera.
+
+The colour-cast version is the main model. A model that can miss a melanoma because the photo is pinker is
+not acceptable, even if it scores slightly higher.
 
 ## Limits
 
-- **Missed melanomas:** of 159 melanoma images, run 1 misses 49 and run 2 misses 67. Of these, 27 and 16 are
-  called nevus, the most dangerous mistake.
-- **False alarms:** fewer than half of the melanoma predictions are correct (39% and 46%).
-- **Unstable melanoma recall:** 0.69 and 0.58 in two identical runs. Two runs are still too few for a reliable
+- **Missed melanomas:** on the test set, the main models miss 42 to 44% of the 159 melanoma images. 35 and 26 of
+  them are called nevus, the most dangerous mistake.
+- **False alarms:** only 36 to 48% of the melanoma predictions are correct.
+- **Unstable results:** identical settings give different models. Melanoma recall varied by 11 points on
+  validation, and balanced accuracy by 4 points on the test set. Two runs per version are too few for a reliable
   average.
-- **Very small classes:** dermatofibroma has 10 lesions in validation. Its recall is a rough indication only.
-- **Colour shortcut:** a different camera tint can turn a melanoma prediction into nevus, see
-  [above](#the-colour-shortcut).
+- **Very small classes:** dermatofibroma has 17 test images and vascular lesions 20. Their recall is a rough
+  indication only.
+- **Shortcuts:** the colour shortcut was reduced for one kind of colour change only. Other camera differences and
+  the age of the skin may still be used.
 - **One dataset:** all images come from HAM10000. Nothing here shows how the model would do with other cameras,
   clinics or groups of patients.
 
@@ -343,7 +399,8 @@ uv run pytest                                    # run the tests
 uv run python -m skinlesion.data.download        # download HAM10000 and check the files
 uv run python -m skinlesion.models.dummy         # baselines without learning
 uv run python -m skinlesion.models.logreg        # logistic regression
-uv run python -m skinlesion.train --epochs 10 --run-name my-run
+uv run python -m skinlesion.train --epochs 10 --colour-cast 0.25 --run-name my-run
+uv run python -m skinlesion.final_score --split val     # score the four models listed in final_score.py
 ```
 
 The best model is saved to `models/resnet18_best.pt`. To compare runs in the browser:
@@ -365,11 +422,16 @@ trained models. Set their paths in `RUN_1` and `RUN_2` at the top of `explain.py
 - [x] Grad-CAM, to see which part of the image drives a prediction
 - [x] Scores per image source and age group
 - [x] Colour shortcut measured by recolouring images
-- [ ] Training with random colour tints, to reduce the shortcut
-- [ ] Final score on the test set
+- [x] Training with random colour tints, to reduce the shortcut
+- [x] Final score on the test set
 
 Possible extensions: ResNet-18 with a frozen backbone and without pretraining, hyperparameter tuning, ONNX
 export, an API with Docker, deployment and monitoring.
+
+## Licence
+
+The code is released under the [MIT licence](LICENSE). The HAM10000 images are not part of this repository and
+have their own licence, see below.
 
 ## Reference
 
