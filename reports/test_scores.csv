@@ -1,0 +1,5 @@
+,accuracy,balanced_accuracy,macro_f1,mel_recall,mel_precision
+"original, run 1",0.758,0.705,0.651,0.66,0.365
+"original, run 2",0.765,0.702,0.622,0.597,0.448
+"colour cast, run 1",0.742,0.704,0.594,0.56,0.484
+"colour cast, run 2",0.725,0.667,0.591,0.579,0.357
